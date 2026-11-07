@@ -226,6 +226,15 @@ and the in-guest check.
   refused on this backend: agentctl can't narrow or switch off that path,
   so `create` fails with an error rather than quietly ignoring the
   setting.
+- **On the `qemu` VM type, the guest has no DNS at all.** Lima's host
+  resolver can't be reached from inside agentctl's sandbox on qemu (it
+  listens on loopback ports Lima only picks once the VM is starting), so
+  agentctl turns it off and every lookup made inside the guest fails.
+  Clients that use the instance's HTTP proxy are unaffected: they hand the
+  hostname to the proxy, which resolves it on the Mac. Anything that
+  resolves names itself first (`dig`, `nslookup`, `getent hosts`, `ping
+  example.com`, a client that ignores proxy settings) fails, even for an
+  allowlisted host. `vz` instances keep their DNS as described above.
 - **`--no-network-policy` means a plain `limactl start`.** An instance
   created with it boots without the sandbox or the egress proxy —
   unrestricted egress, the counterpart of Incus attaching no ACL. The
@@ -252,9 +261,10 @@ and the in-guest check.
   macOS release still ships). On a Linux host, the Lima backend reports
   `network.acl`/`network.deny-lan` as not available; use the Incus backend
   there.
-- The `vz` VM type — Lima's default on current macOS. agentctl refuses to
-  start an instance using another VM type, whose networking it hasn't
-  verified runs inside the sandboxed hostagent.
+- The `vz` VM type (Lima's default on current macOS) or `qemu` (e.g. for
+  an x86_64 guest on an Apple Silicon Mac; see the DNS caveat above).
+  agentctl refuses to start an instance using another VM type, whose
+  networking it hasn't verified runs inside the sandboxed hostagent.
 - No additional Lima networks (vzNAT, socket_vmnet) on agentctl
   instances: their traffic doesn't pass through the hostagent. agentctl
   removes them from the instance's own configuration, and refuses to start
@@ -272,7 +282,7 @@ and the in-guest check.
 | Gap | Detail |
 |---|---|
 | Egress needs proxy-aware clients | See [What this means in practice](#what-this-means-in-practice): traffic that doesn't use the instance's HTTP proxy is refused rather than filtered. |
-| No `network.dns` policy | A guest's DNS always goes through Lima's host resolver (the Mac's own DNS settings); `servers` and `disabled` can't be enforced, so a profile that sets them is refused at `create`. |
+| No `network.dns` policy | A `vz` guest's DNS always goes through Lima's host resolver (the Mac's own DNS settings), and a `qemu` guest has none; `servers` and `disabled` can't be enforced, so a profile that sets them is refused at `create`. |
 | Snapshot support experimental | `limactl snapshot` is explicitly marked experimental/unstable upstream; `agentctl` won't build on it until it stabilizes (`NotAvailable`, not `UnderDevelopment`). |
 | No local image store | Lima resolves a template's base image lazily, per-instance, inside `create`/`start` itself — there's no separate named store to pull into ahead of time the way `incus image copy` gives you, so `image.pull` is `NotAvailable` rather than `Supported`. |
 | No first-class GUI console | Lima has historically targeted headless Linux VM use cases. `agentctl` plans a dedicated VNC bridge for `view`, not X11 forwarding — see [Viewing a Sandbox](../../user/view-and-console.md). |

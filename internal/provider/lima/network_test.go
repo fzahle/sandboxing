@@ -366,7 +366,8 @@ func TestConfinedStart_RefusesUnconfinableConfigs(t *testing.T) {
 		setup   func(*fakeLima)
 		wantErr string
 	}{
-		"qemu vmType":              {func(f *fakeLima) { f.vmType = "qemu" }, "requires the vz VM type"},
+		"krunkit vmType":           {func(f *fakeLima) { f.vmType = "krunkit" }, "supports only the vz"},
+		"qemu vmType":              {func(f *fakeLima) { f.vmType = "qemu" }, ""}, // control: slirp runs inside the sandboxed QEMU
 		"extra NIC from override":  {func(f *fakeLima) { f.extraNetworks = []string{`{"vzNAT":true}`} }, "additional networks"},
 		"ssh port overridden":      {func(f *fakeLima) { f.sshPortOverride = 22222 }, "ssh.localPort"},
 		"propagateProxyEnv forced": {func(f *fakeLima) { f.propagateOverride = &yes }, "propagateProxyEnv"},
@@ -1016,6 +1017,7 @@ func TestBuildNetworkEditArgs(t *testing.T) {
 		"--set", ".networks = []",
 		"--set", ".ssh.localPort = 50001",
 		"--set", ".propagateProxyEnv = false",
+		"--set", ".hostResolver.enabled = false",
 		"--set", `.env.http_proxy = "http://192.168.5.2:50002"`,
 		"--set", `.env.https_proxy = "http://192.168.5.2:50002"`,
 		"--set", `.env.no_proxy = "localhost,127.0.0.1,::1"`,

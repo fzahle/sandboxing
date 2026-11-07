@@ -32,6 +32,18 @@ import (
 // Lima v2.2 / gvisor-tap-vsock v0.8.9 sources: pkg/driver/vz/vm_darwin.go
 // always attaches that NIC, and its TCP forwarder dials with net.Dial.)
 //
+// The qemu VM type (e.g. an x86_64 guest on an Apple Silicon Mac) has the
+// same shape: with no additional networks, Lima gives QEMU its built-in
+// slirp user-mode NIC (`-netdev user`, pkg/driver/qemu/qemu.go), and the
+// QEMU process — a child of the hostagent, so inside the same sandbox —
+// re-originates each guest flow with its own connect() from the host. The
+// one difference is DNS: on vz the hostagent answers the guest's queries
+// in-process, but on qemu Lima's host resolver listens on random loopback
+// ports the hostagent only picks at start time, which the sandbox profile
+// (fixed before that) can't allow. So agentctl turns the host resolver off
+// (see buildNetworkEditArgs) and a qemu guest has no working DNS at all:
+// names are resolved by the egress proxy, for clients that use it.
+//
 // That same design is what makes the hostagent a single, host-side choke
 // point for all of the guest's egress, and that's where agentctl enforces
 // policy:
@@ -116,7 +128,9 @@ func egressPathsFor(name string) (egressPaths, error) {
 // by Lima's host resolver — the Mac's own DNS configuration — inside the
 // hostagent, and the sandbox profile can only allow loopback or every
 // address, never a list of servers. So DNS can be neither narrowed to
-// named servers nor switched off from here.
+// named servers nor switched off from here. (A qemu guest has no DNS at
+// all, but that follows from its VM type, which isn't known when a policy
+// is applied at create — so this stays the same for every VM type.)
 func checkDNSPolicy(dns provider.DNSPolicy) error {
 	if len(dns.Servers) > 0 || dns.Disabled {
 		return errors.New("network.dns (servers/disabled) isn't supported on the Lima backend: a Lima guest resolves names through Lima's host resolver, which uses the Mac's own DNS settings, and agentctl can't narrow or turn that off. Remove network.dns from the profile or spec, or use the Incus backend")
@@ -316,6 +330,16 @@ func guestProxyEnv(proxyPort int) [][2]string {
 //   - the guest's proxy environment points at this instance's egress
 //     proxy, and propagateProxyEnv=false stops the host's own proxy
 //     settings from overriding it.
+//   - .hostResolver.enabled = false: on qemu, Lima's host resolver is
+//     reached through random loopback ports the sandbox can't allow (see
+//     the top of this file), so leaving it on would only make every guest
+//     DNS lookup hang until it times out against a refused port. On vz it
+//     changes nothing the guest sees: Lima points a vz guest's DNS at the
+//     gateway the hostagent's network stack answers itself, and only uses
+//     the host resolver for other VM types (pkg/cidata/cidata.go in Lima
+//     v2), so turning it off just stops an unused loopback listener. Doing
+//     it for every VM type keeps this, and --preview start, independent of
+//     one.
 //
 // --tty=false and --start=false matter: an interactive edit could offer to
 // start the instance itself, outside the sandbox. Re-running this with
@@ -325,11 +349,20 @@ func buildNetworkEditArgs(name string, sshPort, proxyPort int) []string {
 		"--set", ".networks = []",
 		"--set", fmt.Sprintf(".ssh.localPort = %d", sshPort),
 		"--set", ".propagateProxyEnv = false",
+		"--set", ".hostResolver.enabled = false",
 	}
 	for _, kv := range guestProxyEnv(proxyPort) {
 		args = append(args, "--set", fmt.Sprintf(".env.%s = %q", kv[0], kv[1]))
 	}
 	return append(args, name)
+}
+
+// confinableVMType reports whether agentctl's sandbox covers a VM type's
+// guest networking: vz (gvisor-tap-vsock inside the hostagent) and qemu
+// (QEMU's slirp, in a QEMU process the hostagent spawns). Others — krunkit,
+// and Windows' wsl2/hcs, which don't run on macOS anyway — aren't verified.
+func confinableVMType(vmType string) bool {
+	return strings.EqualFold(vmType, "vz") || strings.EqualFold(vmType, "qemu")
 }
 
 // checkConfinable verifies Lima's effective configuration for an instance
@@ -340,8 +373,8 @@ func buildNetworkEditArgs(name string, sshPort, proxyPort int) []string {
 // host socket in nor copies files out (checkHostChannels).
 func checkConfinable(j limaInstanceJSON, plan *startPlan) error {
 	name := j.Name
-	if !strings.EqualFold(j.VMType, "vz") {
-		return fmt.Errorf("Lima instance %q uses vmType %q; agentctl's network enforcement on Lima requires the vz VM type (the macOS default), whose guest networking runs inside the sandboxed hostagent", name, j.VMType)
+	if !confinableVMType(j.VMType) {
+		return fmt.Errorf("Lima instance %q uses vmType %q; agentctl's network enforcement on Lima supports only the vz (the macOS default) and qemu VM types, whose guest networking runs inside the sandboxed hostagent", name, j.VMType)
 	}
 	if len(j.Networks) > 0 {
 		return fmt.Errorf("Lima instance %q has additional networks configured (%s) — probably from ~/.lima/_config/default.yaml or override.yaml; their traffic would bypass agentctl's egress enforcement, so agentctl won't start it until they're removed", name, joinRaw(j.Networks))

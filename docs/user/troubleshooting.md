@@ -425,9 +425,9 @@ every start and refuses anything that would undermine its network policy:
 - **"ssh.localPort ...", "propagateProxyEnv ...", or an `http_proxy`/
   `https_proxy`/`no_proxy` mismatch** — the same files overriding
   settings agentctl pins for the instance; remove the override.
-- **"uses vmType ..."** — the instance doesn't use Lima's `vz` VM type
-  (the macOS default), and agentctl's enforcement is only verified for
-  `vz`. Recreate it from a template that doesn't force another VM type.
+- **"uses vmType ..."** — the instance uses a Lima VM type other than
+  `vz` (the macOS default) or `qemu`, the only two agentctl's enforcement
+  is verified for. Recreate it with one of those.
 - **"mounts ... writable, which overlaps agentctl's state directory"** —
   a writable mount (typically of your whole home directory) would let the
   guest edit its own egress policy in `~/.config/agentctl`. Make that
